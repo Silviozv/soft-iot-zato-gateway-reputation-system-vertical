@@ -30,14 +30,15 @@ RUN mkdir -p /opt/hot-deploy/myproject \
              /home/ubuntu/mapping_archives/devices_config/ \
              /opt/api-tangle/config
 
-# Copia os arquivos do Zato
-COPY . /opt/hot-deploy/myproject/
-COPY config/enmasse/enmasse.yaml /opt/hot-deploy/enmasse/enmasse.yaml
-COPY config/python-reqs/requirements.txt /opt/hot-deploy/python-reqs/requirements.txt
-COPY impl/src/archives/. /home/ubuntu/mapping_archives/devices_config/
+# Copia os arquivos do Zato já com o dono zato
+# (evita um chown -R depois, que duplicaria os arquivos numa nova camada da imagem)
+COPY --chown=zato:zato . /opt/hot-deploy/myproject/
+COPY --chown=zato:zato config/enmasse/enmasse.yaml /opt/hot-deploy/enmasse/enmasse.yaml
+COPY --chown=zato:zato config/python-reqs/requirements.txt /opt/hot-deploy/python-reqs/requirements.txt
+COPY --chown=zato:zato impl/src/archives/. /home/ubuntu/mapping_archives/devices_config/
 
 # Copia o env.ini estático (Gere-o antes de buildar)
-COPY config/auto-generated/env.ini /opt/hot-deploy/enmasse/env.ini
+COPY --chown=zato:zato config/auto-generated/env.ini /opt/hot-deploy/enmasse/env.ini
 
 # Limpeza
 RUN rm -f /opt/hot-deploy/myproject/impl/scripts/fogbed-test.py
@@ -71,10 +72,15 @@ cd /opt/api-tangle && /usr/local/bin/api-tangle > /opt/api-tangle/api.log 2>&1 &
 exec /usr/local/bin/start_wrapper.sh
 EOF
 
-# Ajusta permissões de execução e propriedade dos arquivos
+# Ajusta permissões de execução e propriedade
+# Os arquivos copiados já são do zato (COPY --chown); aqui só os diretórios criados pelo mkdir
+# (sem -R) e os itens pequenos, para não duplicar o conteúdo copiado numa nova camada
 RUN chmod +x /usr/local/bin/entrypoint.sh && \
     chmod +x /usr/local/bin/api-tangle && \
-    chown -R zato:zato /opt/hot-deploy/ /home/ubuntu/mapping_archives/ /opt/api-tangle/ /usr/local/bin/entrypoint.sh
+    chown zato:zato /opt/hot-deploy/ /opt/hot-deploy/myproject /opt/hot-deploy/enmasse \
+                    /opt/hot-deploy/python-reqs /home/ubuntu/mapping_archives/ \
+                    /home/ubuntu/mapping_archives/devices_config/ && \
+    chown -R zato:zato /opt/api-tangle/ /usr/local/bin/entrypoint.sh
 
 # Ponto de entrada do container
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

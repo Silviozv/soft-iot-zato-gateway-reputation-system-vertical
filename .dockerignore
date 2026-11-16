@@ -1,0 +1,6 @@
+# Arquivos que não entram na imagem do gateway (COPY . no Dockerfile)
+.git
+**/__pycache__
+**/*.pyc
+impl/scripts/resultados
+*.pdf
