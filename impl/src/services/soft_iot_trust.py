@@ -130,11 +130,15 @@ class ReputationOrchestrator(Service):
             valid_evaluations = [ev for ev in valid_evaluations
                                  if ev['service_evaluation'] is not None and ev['source']]
 
+        # Avaliadores diferentes que já avaliaram o nó (usado na seleção probabilística para
+        # separar novatos de confiáveis)
+        evaluators = len({ev['source'] for ev in valid_evaluations if ev['source']})
+
         # Se não há dados, retorna a reputação inicial (0.5)
         if len(valid_evaluations) == 0:
             self.logger.debug(f"Sem dados na Tangle para {target_node_id}. Retornando 0.5 (neutro).")
             self.response.payload = {"node_id": target_node_id, "reputation": 0.5, "status": "no_data",
-                                     "credibility_mode": mode}
+                                     "evaluators": 0, "credibility_mode": mode}
             return
 
         if mode == 0:
@@ -166,6 +170,7 @@ class ReputationOrchestrator(Service):
             "node_id": target_node_id,
             "reputation": round(final_reputation, 4),
             "evaluations_used": len(scores),
+            "evaluators": evaluators,
             "credibility_mode": mode,
             "status": "success"
         }

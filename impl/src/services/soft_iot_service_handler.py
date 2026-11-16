@@ -42,49 +42,108 @@ def get_reputation_weights(log):
     return 1.0 - device_weight, device_weight
 
 
-# Exploração na escolha do provedor (adaptação da seleção probabilística do EigenTrust,
-# Kamvar et al., 2003). Em Zato_EXPLORATION_RATE % das requisições, o provedor é sorteado
-# entre os demais candidatos com reputação conjunta >= EXPLORATION_THRESHOLD, em vez de
-# ser o primeiro do ranking. 0 desliga a exploração (sempre o primeiro do ranking).
+# =====================================================================
+# Escolha do provedor
+# =====================================================================
+# Zato_SELECTION_MODE:
+#   0 = melhor do ranking. Em Zato_EXPLORATION_RATE % das requisições, sorteia entre os demais
+#       candidatos com reputação conjunta >= Zato_TRUST_THRESHOLD.
+#   1 = probabilística (adaptação do EigenTrust, Kamvar et al., 2003). Cada dupla é:
+#       - novata: gateway avaliado por menos de Zato_MIN_EVALUATORS avaliadores diferentes;
+#       - confiável: não é novata e tem reputação conjunta >= Zato_TRUST_THRESHOLD;
+#       - excluída: não é novata e está abaixo do limiar.
+#       Em Zato_EXPLORATION_RATE % das requisições sorteia entre as novatas (chance igual);
+#       nas demais, entre as confiáveis, com chance proporcional a conjunta ^ Zato_SELECTION_EXPONENT.
+#       Se um grupo estiver vazio, usa o outro.
+DEFAULT_SELECTION_MODE = 0
 DEFAULT_EXPLORATION_RATE = 0
-EXPLORATION_THRESHOLD = 0.5
+DEFAULT_TRUST_THRESHOLD = 0.5
+DEFAULT_MIN_EVALUATORS = 5
+DEFAULT_SELECTION_EXPONENT = 1
 
 
-def get_exploration_rate(log):
+def read_env_number(log, name, default, minimum, maximum=None, integer=False):
     """
-    Lê Zato_EXPLORATION_RATE (0 a 100) e retorna a probabilidade em [0, 1].
-    Valor ausente, inválido ou fora de 0-100 usa o padrão (0).
+    Lê a variável de ambiente como número. Valor ausente, inválido ou fora do intervalo
+    usa o padrão (com aviso no log).
     """
-    raw = os.environ.get('Zato_EXPLORATION_RATE', str(DEFAULT_EXPLORATION_RATE))
+    raw = os.environ.get(name, str(default))
     try:
-        percent = float(str(raw).strip())
+        value = float(str(raw).strip())
+        if integer and value != int(value):
+            raise ValueError
     except ValueError:
-        percent = None
+        value = None
 
-    if percent is None or not 0 <= percent <= 100:
-        log.warning(
-            f"Zato_EXPLORATION_RATE inválido ({raw!r}); use um valor de 0 a 100. "
-            f"Usando {DEFAULT_EXPLORATION_RATE}."
-        )
-        percent = DEFAULT_EXPLORATION_RATE
+    if value is None or value < minimum or (maximum is not None and value > maximum):
+        limits = f"{minimum} a {maximum}" if maximum is not None else f">= {minimum}"
+        log.warning(f"{name} inválido ({raw!r}); use um valor de {limits}. Usando {default}.")
+        value = default
 
-    return percent / 100.0
+    return int(value) if integer else value
 
 
-def choose_provider(ranking, exploration_rate):
+def get_selection_config(log):
+    """Parâmetros da escolha do provedor, lidos das variáveis de ambiente."""
+    return {
+        'mode': read_env_number(log, 'Zato_SELECTION_MODE', DEFAULT_SELECTION_MODE, 0, 1, integer=True),
+        'exploration_rate': read_env_number(log, 'Zato_EXPLORATION_RATE', DEFAULT_EXPLORATION_RATE, 0, 100) / 100.0,
+        'threshold': read_env_number(log, 'Zato_TRUST_THRESHOLD', DEFAULT_TRUST_THRESHOLD, 0, 1),
+        'min_evaluators': read_env_number(log, 'Zato_MIN_EVALUATORS', DEFAULT_MIN_EVALUATORS, 0, integer=True),
+        'exponent': read_env_number(log, 'Zato_SELECTION_EXPONENT', DEFAULT_SELECTION_EXPONENT, 0),
+    }
+
+
+def choose_best(ranking, cfg):
     """
-    Recebe o ranking já ordenado (maior reputação conjunta primeiro).
+    Modo 0. Recebe o ranking já ordenado (maior reputação conjunta primeiro).
     Retorna (dupla escolhida, tipo da escolha):
       - 'MELHOR': o primeiro do ranking;
-      - 'EXPLORACAO': sorteada entre os demais com reputação conjunta >= EXPLORATION_THRESHOLD;
+      - 'EXPLORACAO': sorteada entre os demais com reputação conjunta >= limiar;
       - 'MELHOR_SEM_ELEGIVEIS': caiu na exploração, mas nenhum outro candidato atingia o limiar.
     """
-    if exploration_rate > 0 and random.random() < exploration_rate:
-        eligible = [c for c in ranking[1:] if c['joint_reputation'] >= EXPLORATION_THRESHOLD]
+    if cfg['exploration_rate'] > 0 and random.random() < cfg['exploration_rate']:
+        eligible = [c for c in ranking[1:] if c['joint_reputation'] >= cfg['threshold']]
         if eligible:
             return random.choice(eligible), 'EXPLORACAO'
         return ranking[0], 'MELHOR_SEM_ELEGIVEIS'
     return ranking[0], 'MELHOR'
+
+
+def classify_candidates(ranking, cfg):
+    """Separa as duplas em (confiáveis, novatas, excluídas). Usado no modo 1."""
+    trusted, novices, excluded = [], [], []
+    for c in ranking:
+        if c['evaluators'] < cfg['min_evaluators']:
+            novices.append(c)
+        elif c['joint_reputation'] >= cfg['threshold']:
+            trusted.append(c)
+        else:
+            excluded.append(c)
+    return trusted, novices, excluded
+
+
+def choose_probabilistic(ranking, cfg):
+    """
+    Modo 1. Retorna (dupla escolhida, tipo da escolha, grupos):
+      - 'CONFIAVEL': sorteada entre as confiáveis, com chance proporcional a conjunta ^ expoente;
+      - 'NOVATO': sorteada entre as novatas, com chance igual;
+      - 'SEM_ELEGIVEIS': todas excluídas; usa o primeiro do ranking.
+    """
+    trusted, novices, excluded = classify_candidates(ranking, cfg)
+    groups = (trusted, novices, excluded)
+
+    use_novices = novices and (not trusted or random.random() < cfg['exploration_rate'])
+    if use_novices:
+        return random.choice(novices), 'NOVATO', groups
+
+    if trusted:
+        weights = [c['joint_reputation'] ** cfg['exponent'] for c in trusted]
+        if sum(weights) > 0:
+            return random.choices(trusted, weights=weights, k=1)[0], 'CONFIAVEL', groups
+        return random.choice(trusted), 'CONFIAVEL', groups
+
+    return ranking[0], 'SEM_ELEGIVEIS', groups
 
 
 class GetGatewayStateService(Service):
@@ -368,11 +427,13 @@ class SelectBestNodeTask(Service):
                 self.logger.debug(f"Calculando reputação para: {node_id}")
                 rep_res = self.invoke('soft-iot.reputation.orchestrator', {'node_id': node_id})
                 
-                # Fallback de segurança para 0.5
+                # Fallback de segurança para 0.5 (e nenhum avaliador: conta como novato)
                 if rep_res and (rep_res.get('status') == 'success' or rep_res.get('status') == 'no_data'):
                     gateway_reputation = rep_res.get('reputation', 0.5)
+                    gateway_evaluators = rep_res.get('evaluators', 0)
                 else:
                     gateway_reputation = 0.5
+                    gateway_evaluators = 0
 
                 # Reputação de cada device e reputação conjunta da dupla
                 for device in devices:
@@ -399,6 +460,7 @@ class SelectBestNodeTask(Service):
                         "sensor_id": sensor_id,
                         "requested_service": requested_service,
                         "reputation": gateway_reputation,          # Reputação do gateway (usada na credibilidade)
+                        "evaluators": gateway_evaluators,          # Avaliadores diferentes do gateway
                         "device_reputation": device_reputation,
                         "joint_reputation": round(joint_reputation, 4)
                     })
@@ -416,14 +478,22 @@ class SelectBestNodeTask(Service):
             gs_manager.finalize_request(request_id, 'FAILED_NO_SERVICES')
             return
 
-        # Seleção do provedor: o primeiro do ranking ou, com a exploração ligada, um sorteado
-        exploration_rate = get_exploration_rate(self.logger)
-        best_node, choice_type = choose_provider(candidates_ranking, exploration_rate)
+        # Seleção do provedor (modo 0: melhor do ranking; modo 1: probabilística)
+        sel = get_selection_config(self.logger)
+        groups_info = ""
+        if sel['mode'] == 1:
+            best_node, choice_type, groups = choose_probabilistic(candidates_ranking, sel)
+            # Quantidade de gateways (não de duplas) em cada grupo
+            trusted, novices, excluded = ({c['node_id'] for c in g} for g in groups)
+            groups_info = (f" | gateways confiaveis={len(trusted)} novatos={len(novices)} "
+                           f"excluidos={len(excluded)}")
+        else:
+            best_node, choice_type = choose_best(candidates_ranking, sel)
 
         self.logger.info(
-            f"ESCOLHA: {choice_type} | request {request_id} | taxa de exploração {exploration_rate:.2f} | "
+            f"ESCOLHA: {choice_type} | request {request_id} | taxa de exploração {sel['exploration_rate']:.2f} | "
             f"gateway {best_node['node_id']} | posição no ranking {candidates_ranking.index(best_node) + 1} "
-            f"de {len(candidates_ranking)}"
+            f"de {len(candidates_ranking)}{groups_info}"
         )
 
         self.logger.debug(

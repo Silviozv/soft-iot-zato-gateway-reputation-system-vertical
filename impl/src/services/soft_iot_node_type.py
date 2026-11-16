@@ -43,7 +43,11 @@ class NodeTypeManager:
                         f"modo_credibilidade={os.environ.get('Zato_REP_CREDIBILITY_MODE', '-')} "
                         f"peso_device={os.environ.get('Zato_DEVICE_REPUTATION_WEIGHT', '-')} "
                         f"exploracao={os.environ.get('Zato_EXPLORATION_RATE', '-')} "
-                        f"peso_prior={os.environ.get('Zato_REP_PRIOR_WEIGHT', '-')}"
+                        f"peso_prior={os.environ.get('Zato_REP_PRIOR_WEIGHT', '-')} "
+                        f"selecao={os.environ.get('Zato_SELECTION_MODE', '-')} "
+                        f"limiar={os.environ.get('Zato_TRUST_THRESHOLD', '-')} "
+                        f"min_avaliadores={os.environ.get('Zato_MIN_EVALUATORS', '-')} "
+                        f"expoente={os.environ.get('Zato_SELECTION_EXPONENT', '-')}"
                     )
                     
                     # Inicializa a conduta baseada no tipo
