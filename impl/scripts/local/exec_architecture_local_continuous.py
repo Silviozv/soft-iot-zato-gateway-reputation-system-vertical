@@ -3,7 +3,7 @@
 """
 Executa N rodadas do experimento (Gateways com API Tangle embutida e MQTT direto no Hornet + Devices),
 cada uma por X minutos,
-e coleta os dados de cada rodada em data_relatorio_final/run_N.
+e coleta os dados de cada rodada em impl/scripts/resultados/local/run_N.
 
 A Tangle (Hornet) NAO é iniciada aqui: suba-a antes, manualmente.
 
@@ -32,7 +32,7 @@ import requests
 # =====================================================================
 
 # IP do nó Hornet da Tangle (já em execução)
-HORNET_IP = "172.17.0.4"
+HORNET_IP = "172.17.0.3"
 
 # Um item por gateway. O número de itens define a quantidade de gateways.
 #   node_type     -> vai para Zato_NODE_TYPE
@@ -50,6 +50,26 @@ DEVICES_PER_GATEWAY = 1
 # Device honesto: 100. Device malicioso: < 100. Opcionalmente, use "device_success_rate"
 # no item do gateway em GATEWAYS para sobrescrever este valor.
 DEVICE_SUCCESS_RATE = 100
+
+# Uso da credibilidade no cálculo da reputação -> vai para Zato_REP_CREDIBILITY_MODE
+#   0 = sem credibilidade | 1 = credibilidade no momento da avaliação | 2 = credibilidade atual
+REP_CREDIBILITY_MODE = 2
+
+# Peso (%) da reputação do device na reputação conjunta -> vai para Zato_DEVICE_REPUTATION_WEIGHT
+# O gateway fica com o restante: 20 -> device 20% e gateway 80%.
+DEVICE_REPUTATION_WEIGHT = 50
+
+# Exploração na escolha do provedor (%) -> vai para Zato_EXPLORATION_RATE
+# Adaptação da seleção probabilística do EigenTrust: nessa porcentagem das requisições, o provedor
+# é sorteado entre os demais candidatos com reputação conjunta >= 0,5. 0 = sempre o melhor do ranking.
+EXPLORATION_RATE = 10
+
+# Escolha do provedor -> Zato_SELECTION_MODE, Zato_TRUST_THRESHOLD, Zato_MIN_EVALUATORS, Zato_SELECTION_EXPONENT
+# 0 = melhor do ranking | 1 = probabilística (novatos em EXPLORATION_RATE %, confiáveis no restante)
+SELECTION_MODE = 0
+TRUST_THRESHOLD = 0.5
+MIN_EVALUATORS = 5
+SELECTION_EXPONENT = 1
 
 # Execução
 RUNS = 5                      # quantidade de rodadas
@@ -69,7 +89,7 @@ DEVICE_REGISTER_TIMEOUT = 120                         # segundos esperando o reg
 DEVICE_START_DELAY = 5                                # espera dentro do container do device
 
 # Coleta
-OUTPUT_DIR = "data_relatorio_final"
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resultados", "local")
 ZATO_PORT = "11223"
 EXTRACT_ENDPOINT = "/soft-iot/reputation/task/get-data"
 SAVE_DOCKER_LOGS = True        # salva `docker logs` de cada gateway junto com os dados
@@ -182,6 +202,13 @@ def iniciar_gateway(i, cfg):
         "Zato_DLT_MQTT_INDEXES": "SVC_DISCOVERY",
         "Zato_NODE_TYPE": str(cfg["node_type"]),
         "Zato_HONESTY_RATE": str(cfg["honesty_rate"]),
+        "Zato_REP_CREDIBILITY_MODE": str(REP_CREDIBILITY_MODE),
+        "Zato_DEVICE_REPUTATION_WEIGHT": str(DEVICE_REPUTATION_WEIGHT),
+        "Zato_EXPLORATION_RATE": str(EXPLORATION_RATE),
+        "Zato_SELECTION_MODE": str(SELECTION_MODE),
+        "Zato_TRUST_THRESHOLD": str(TRUST_THRESHOLD),
+        "Zato_MIN_EVALUATORS": str(MIN_EVALUATORS),
+        "Zato_SELECTION_EXPONENT": str(SELECTION_EXPONENT),
         "Zato_GROUP": "cloud/c1",
     }
     args = ["run", "-d", "--name", nome, "--network", "bridge",
@@ -268,7 +295,7 @@ def aguardar(segundos, rotulo):
 
 
 def reservar_pasta_run():
-    """Cria data_relatorio_final/run_N com N = maior existente + 1. Nunca reutiliza pasta."""
+    """Cria resultados/local/run_N com N = maior existente + 1. Nunca reutiliza pasta."""
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     while True:
         existentes = []
@@ -392,6 +419,13 @@ def executar_rodada(minutos, indice, total):
         "warmup_segundos": WARMUP_SECONDS,
         "devices_por_gateway": DEVICES_PER_GATEWAY,
         "device_success_rate": DEVICE_SUCCESS_RATE,
+        "rep_credibility_mode": REP_CREDIBILITY_MODE,
+        "device_reputation_weight": DEVICE_REPUTATION_WEIGHT,
+        "exploration_rate": EXPLORATION_RATE,
+        "selection_mode": SELECTION_MODE,
+        "trust_threshold": TRUST_THRESHOLD,
+        "min_evaluators": MIN_EVALUATORS,
+        "selection_exponent": SELECTION_EXPONENT,
         "gateways": GATEWAYS,
         "coleta": resultado,
     }

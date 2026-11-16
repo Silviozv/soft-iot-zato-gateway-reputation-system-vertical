@@ -158,7 +158,7 @@ def link_instVirt_worker(instVirt_list: List, worker_list: List) -> List:
 
 # Definição de caminhos globais (coloque no início do seu arquivo principal)
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, '../../'))
+PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, '../../../'))
 
 def criar_gateways(exp, iota, worker_list, instVirt_list, qtd_gateways_por_worker_list, zmq_list, api_list, gateway_tipo_list, honestidade_malicioso, honestidade_perturbador):
 
