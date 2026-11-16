@@ -347,7 +347,9 @@ Ciclo disparado pelo scheduler (`check-nodes-services`, a cada 20 s). A propaga�
 1. **`check_nodes_services`**: evita concorrência (timeout de 120 s). Cria a requisição local, publica `SVC_REQUEST` em `SVC_DISCOVERY` e dispara `wait_nodes_responses` de forma assíncrona, levando o serviço pedido.
 2. **Gateways receptores** (`dlt.handler.request`, via MQTT): verificam em `devices.json` se algum dispositivo tem o serviço **e já tem dado armazenado** para esse sensor, e respondem apenas que o possuem (o egoísta não responde).
 3. **`wait_nodes_responses`**: aguarda a janela de coleta. Se a requisição ainda estiver em `WAITING_RESPONSES`, passa para `CHOSING_BETTER_NODE` e chama `select_best_node`.
-4. **`select_best_node`**: para cada gateway que respondeu, consulta na Tangle os dispositivos com o serviço, calcula a reputação do gateway e de cada dispositivo e forma a **reputação conjunta** `0,5 × gateway + 0,5 × dispositivo`. Escolhe a dupla de maior valor.
+4. **`select_best_node`**: para cada gateway que respondeu, consulta na Tangle os dispositivos com o serviço, calcula a reputação do gateway e de cada dispositivo e forma a **reputação conjunta** `(1 − p) × gateway + p × dispositivo` (`p` vem de `Zato_DEVICE_REPUTATION_WEIGHT`; padrão 0,5). Escolhe a dupla conforme `Zato_SELECTION_MODE`:
+   - **modo 0** (padrão): a de maior reputação conjunta; com `Zato_EXPLORATION_RATE` > 0, nessa porcentagem das vezes sorteia entre as demais com conjunta ≥ `Zato_TRUST_THRESHOLD`.
+   - **modo 1** (probabilística, adaptação do EigenTrust): o gateway com menos de `Zato_MIN_EVALUATORS` avaliadores diferentes é **novato**; os demais são **confiáveis** se a conjunta for ≥ `Zato_TRUST_THRESHOLD` e **excluídos** se não. Em `Zato_EXPLORATION_RATE` % das vezes sorteia entre os novatos, com chance igual; nas demais, entre os confiáveis, com chance proporcional a conjunta^`Zato_SELECTION_EXPONENT`. Se um grupo estiver vazio, usa o outro.
 5. **`request_node_service`**: REST direto em `GET /soft-iot/provider/devices/{device_id}/sensors/{sensor_id}/data/latest` no IP do gateway escolhido (o provedor aplica sua conduta). Nota bruta: 1 se o dado for válido, 0 se for inválido ou se o consumo falhar. Aplica a conduta de avaliador, grava a avaliação **somente do gateway** e atualiza a credibilidade (exceto o egoísta).
 6. **`calculate_reputation`**: recalcula a **própria** reputação do gateway e a persiste em `GatewayStateManager`.
 7. **`change_disturbing_behavior`**: para o tipo 4, ativa a fase de perturbação quando a reputação local ultrapassa o limiar. É uma tarefa **recorrente (a cada 20 s)** no scheduler.
@@ -363,10 +365,17 @@ A tabela `requests` também registra `requested_service`, `id_device`, `id_senso
 Para um gateway alvo `node_id`:
 
 1. Ler, por `read_index`, as mensagens do índice `GW_EVAL_<node_id>` com `type == GW_EVALUATION`.
-2. Extrair os pares `(value, nodeCredibility)` de cada avaliação.
-3. Executar o K-Means (k=4) nas credibilidades e manter as avaliações cujo avaliador pertence ao cluster de maior credibilidade.
-4. Reputação final: média das `value` dos avaliadores confiáveis, combinada com um **prior fixo de 0,5** de peso `Zato_REP_PRIOR_WEIGHT` (padrão 5). O prior evita que as primeiras avaliações causem mudanças bruscas e afastem precocemente as reputações dos nós. O resultado fica no intervalo **[0, 1]**.
-5. Sem histórico: reputação neutra de **0,5** (metade do intervalo). Todos os gateways começam assim.
+2. Calcular a nota de cada avaliação e escolher quais entram, conforme `Zato_REP_CREDIBILITY_MODE` (padrão 2):
+
+   | Modo | Nome | Nota de cada avaliação | Quais avaliações entram |
+   |---|---|---|---|
+   | `0` | Sem credibilidade | `serviceEvaluation` (0 ou 1) | Todas (sem K-Means) |
+   | `1` | Credibilidade no momento da avaliação | `value` gravado (`serviceEvaluation × nodeCredibility`) | K-Means (k=4) sobre o `nodeCredibility` de cada avaliação; entram as do cluster de maior credibilidade |
+   | `2` | Credibilidade atual | `serviceEvaluation ×` credibilidade mais recente do avaliador (`GW_CRED_<avaliador>`; 0,5 se não houver) | K-Means (k=4) sobre a credibilidade atual de cada avaliador (um valor por avaliador); entram as avaliações dos avaliadores do cluster de maior credibilidade |
+
+   No modo 2, com 4 avaliadores ou menos, cada um fica em um cluster: só entram as avaliações do(s) avaliador(es) com a maior credibilidade.
+3. Reputação final: média das notas que entraram, combinada com um **prior fixo de 0,5** de peso `Zato_REP_PRIOR_WEIGHT` (padrão 5). O prior evita que as primeiras avaliações causem mudanças bruscas e afastem precocemente as reputações dos nós. O resultado fica no intervalo **[0, 1]**.
+4. Sem histórico: reputação neutra de **0,5** (metade do intervalo). Todos os gateways começam assim.
 
 A credibilidade de cada avaliador evolui a cada interação, por meio do `CredibilityManager`, e é persistida em `GW_CRED_<evaluator_id>`:
 
@@ -381,7 +390,7 @@ Lida de `DEV_EVAL_<device_id>`, considerando apenas as notas do gateway dono do 
 
 ### Reputação conjunta
 
-`reputação conjunta = 0,5 × reputação do gateway + 0,5 × reputação do dispositivo`. É usada apenas para escolher a dupla. A credibilidade do avaliador continua sendo comparada com a reputação do **gateway**.
+`reputação conjunta = (1 − p) × reputação do gateway + p × reputação do dispositivo`, em que `p` é `Zato_DEVICE_REPUTATION_WEIGHT / 100` (padrão 50, ou seja, 50% / 50%; com 20, o dispositivo vale 20% e o gateway 80%). É usada apenas para escolher a dupla. A credibilidade do avaliador continua sendo comparada com a reputação do **gateway**.
 
 ---
 
@@ -425,7 +434,7 @@ Ajuste intervalos e `initial_delay` ao tempo de boot dos containers.
 
 É o modo usado atualmente nos testes. São dois scripts, executados em terminais separados.
 
-### 1. Tangle: `impl/scripts/fogbed_tangle_local.py`
+### 1. Tangle: `impl/scripts/local/fogbed_tangle_local.py`
 
 Sobe com o Fogbed uma Tangle privada com 1 nó Hornet (`node0`), 1 coordenador (milestone a cada 60 s) e 1 spammer. A API **não** é criada aqui, porque vem dentro de cada gateway.
 
@@ -444,18 +453,18 @@ Entre a criação (`IotaBasic`) e a inicialização (`start_network`), `patch_ho
 
 Portas no host: `1881` (dashboard), `1894` (MQTT) e `14265` (REST). No fim, o script imprime o IP do `node0`: use-o como `HORNET_IP` no próximo script. Para encerrar, digite `p`.
 
-### 2. Gateways e dispositivos: `impl/scripts/exec_architecture_local_continuous.py`
+### 2. Gateways e dispositivos: `impl/scripts/local/exec_architecture_local_continuous.py`
 
 Executa N rodadas de X minutos e coleta os dados de cada uma. A Tangle precisa estar no ar.
 
 - **Configuração** (topo do script): `HORNET_IP`, a lista `GATEWAYS` (`node_type`, `honesty_rate` e, opcionalmente, `device_success_rate`), `DEVICES_PER_GATEWAY`, `DEVICE_SUCCESS_RATE`, `RUNS`, `DURATION_MINUTES` e as imagens (`IMG_GATEWAY`, `IMG_DEVICE`).
 - **Gateways** (`gat<i>`): recebem as variáveis da API embutida (`API_PORT`, `TANGLE_NODE_URL`, `TANGLE_NODE_PORT`), do MQTT da DLT (`Zato_DLT_MQTT_IP`, `Zato_DLT_MQTT_PORT`, `Zato_DLT_MQTT_INDEXES`) e da conduta. Iniciam com `sleep 10` antes do `entrypoint.sh`. O IP não é fixado: o gateway descobre o próprio.
 - **Dispositivos** (`dev_<i>_<z>`): `BROKER_IP=gat<i>`, `SUCCESS_RATE` e `sleep 120` antes de iniciar (o handshake é enviado uma única vez).
-- **Saída**, em `impl/scripts/data_relatorio_final/run_<N>/`: `gat<i>.log` (`docker logs`), `gat<i>_requests.csv` (tabela de requisições), `dados_consolidados.json` (estado de todos os gateways, via `/soft-iot/reputation/task/get-data`) e `meta.json` (parâmetros da rodada).
+- **Saída**, em `impl/scripts/resultados/local/run_<N>/`: `gat<i>.log` (`docker logs`), `gat<i>_requests.csv` (tabela de requisições), `dados_consolidados.json` (estado de todos os gateways, via `/soft-iot/reputation/task/get-data`) e `meta.json` (parâmetros da rodada).
 
 ```bash
-python3 impl/scripts/fogbed_tangle_local.py                                   # terminal 1
-python3 impl/scripts/exec_architecture_local_continuous.py --runs 5 --minutes 10   # terminal 2
+python3 impl/scripts/local/fogbed_tangle_local.py                                   # terminal 1
+python3 impl/scripts/local/exec_architecture_local_continuous.py --runs 5 --minutes 10   # terminal 2
 ```
 
 ---
@@ -464,7 +473,7 @@ python3 impl/scripts/exec_architecture_local_continuous.py --runs 5 --minutes 10
 
 > **Atenção:** `fogbed_exec.py` ainda segue a arquitetura anterior (ponte ZMQ e Tangle Hornet API em containers separados) e não foi atualizado para a imagem com a API embutida e o MQTT direto. Para usá-lo, é preciso remover a ponte e a API e passar aos gateways as variáveis da seção [Variáveis de ambiente](#variáveis-de-ambiente).
 
-Script: **`impl/scripts/fogbed_exec.py`**. Monta um `FogbedDistributedExperiment` em que **todos os componentes são containers Docker** na rede emulada `10.0.0.0/8`. O [Fogbed](https://larsid.github.io/fogbed/) permite distribuir os containers em várias máquinas físicas (workers).
+Script: **`impl/scripts/larsid/fogbed_exec.py`**. Monta um `FogbedDistributedExperiment` em que **todos os componentes são containers Docker** na rede emulada `10.0.0.0/8`. O [Fogbed](https://larsid.github.io/fogbed/) permite distribuir os containers em várias máquinas físicas (workers).
 
 1. **`criar_tangle`**: rede IOTA privada (`IotaBasic`), com um nó Hornet por worker. O README original cita coordenador e spammer.
 2. **`patch_hornet_templates`**: altera `restAPI.limits.maxResults` (1000 → 50000) e `snapshots.depth` (50 → 500). 
@@ -576,6 +585,13 @@ Todos os gateways registram trajetória crescente e constante. O nó egoísta n�
 | `Zato_AGGREGATION_WINDOW_MINUTES` | Janela de agregação | `10` |
 | `Zato_DATA_RETENTION_SECONDS` | Retenção antes da limpeza | `1200` |
 | `Zato_REP_PRIOR_WEIGHT` | Peso do prior 0,5 no cálculo de reputação | padrão 5 |
+| `Zato_SELECTION_MODE` | Escolha do provedor: `0` melhor do ranking, `1` probabilística (confiáveis e novatos) | padrão `0` |
+| `Zato_EXPLORATION_RATE` | Modo 0: % das escolhas sorteadas entre os demais candidatos acima do limiar. Modo 1: % das escolhas feitas entre os novatos | padrão `0` |
+| `Zato_TRUST_THRESHOLD` | Reputação conjunta mínima para ser elegível | padrão `0.5` |
+| `Zato_MIN_EVALUATORS` | Modo 1: avaliadores diferentes para o gateway deixar de ser novato | padrão `5` |
+| `Zato_SELECTION_EXPONENT` | Modo 1: chance de cada confiável proporcional a conjunta^expoente | padrão `1` |
+| `Zato_DEVICE_REPUTATION_WEIGHT` | Peso (%) da reputação do dispositivo na reputação conjunta; o gateway fica com o restante | padrão `50` |
+| `Zato_REP_CREDIBILITY_MODE` | Uso da credibilidade na reputação: `0` sem credibilidade, `1` no momento da avaliação, `2` atual | padrão `2` |
 | `Zato_DEVICE_EVAL_FLUSH_SECONDS` | Intervalo de envio das avaliações acumuladas de cada dispositivo | padrão 20 |
 | `Zato_RELIABILITY_THRESHOLD` | Limiar de comparação da confiabilidade | 0,5 nos experimentos |
 | `Zato_CONSISTENCY_THRESHOLD` | Limiar de comparação da consistência | 0,5 nos experimentos |
@@ -624,7 +640,22 @@ Os serviços Python ficam em `impl/src/services/` e são carregados pelo runtime
 2. **Imagens necessárias:** a do gateway, `silviozv/python-iot-device:1.0.1` e as imagens do Hornet usadas pelo `fogledgerIota`. A ponte ZMQ e a imagem separada da Tangle Hornet API não são mais necessárias.
 3. **Preparar o ambiente:** instalar o Fogbed e o pacote `fogledgerIota`.
 4. **Executar** conforme [Execução local](#execução-local-uma-máquina): primeiro a Tangle, depois as rodadas.
-5. **Acompanhar:** `docker logs -f gat0`. Os loggers mais úteis são `zato.dlt.mqtt` (conexão e mensagens do Hornet) e `zato.id.manager` (ID e IP do gateway). O log da API embutida fica em `/opt/api-tangle/api.log`, dentro do container.
+5. **Acompanhar:** `docker logs -f gat0`. O log da API embutida fica em `/opt/api-tangle/api.log`, dentro do container.
+
+**Log do gateway.** Em INFO ficam só os eventos que descrevem o funcionamento e alimentam as métricas, no formato `[EVENTO] chave=valor`. O rastreio interno (cada mensagem da Tangle, K-Means, armazenamento, passos intermediários) está em DEBUG e não é escrito com o Zato no nível padrão (INFO).
+
+| Evento | Quando |
+|---|---|
+| `[CONFIG]` | Uma vez: tipo, honestidade, modo da credibilidade, peso do device, exploração, peso do prior e parâmetros da seleção |
+| `[REQ] inicio` / `[REQ] respostas` | Requisição publicada / fim da janela, com o número de respostas |
+| `RANKING:` | Candidatos com reputação do gateway, do device e conjunta |
+| `ESCOLHA:` | Provedor escolhido e sua posição no ranking. Tipo: `MELHOR`, `EXPLORACAO` ou `MELHOR_SEM_ELEGIVEIS` (modo 0); `CONFIAVEL`, `NOVATO` ou `SEM_ELEGIVEIS` (modo 1, com a quantidade de gateways em cada grupo) |
+| `[AVALIACAO]` | Avaliação do provedor: dado (válido, inválido ou falha), conduta, nota e credibilidade antes e depois |
+| `[FIM]` | Status final da requisição |
+| `[PROVEDOR]` | Quando este gateway entrega um dado (conduta aplicada) |
+| `[AVALIACAO DEVICE]` | Avaliação dos próprios devices |
+| `[CONDUTA]` | Mudança de fase do perturbador |
+| `LEDGER_TEMPO` | Cada leitura e escrita na Tangle, com o tempo em ms |
 
 ---
 
@@ -674,10 +705,20 @@ myproject/
 │   └── python-reqs/requirements.txt
 └── impl/
     ├── scripts/
-    │   ├── fogbed_tangle_local.py                # Tangle local (Hornet + coordenador + spammer)
-    │   ├── exec_architecture_local_continuous.py # Rodadas com gateways e dispositivos + coleta
-    │   ├── data_relatorio_final/run_<N>/         # Saída de cada rodada
-    │   └── fogbed_exec.py                        # Execução distribuída (arquitetura anterior)
+    │   ├── local/                                # Execução em uma máquina
+    │   │   ├── fogbed_tangle_local.py            # Tangle local (Hornet + coordenador + spammer)
+    │   │   ├── exec_architecture_local_continuous.py # Rodadas com gateways e dispositivos + coleta
+    │   │   └── exec_architecture_local.py        # Execução local (arquitetura anterior)
+    │   ├── larsid/                               # Máquinas do laboratório (SSH)
+    │   │   ├── distribuido/                      # Experimento distribuído (Docker Swarm), cenários e README
+    │   │   ├── hornet_config/                    # Modelos de configuração do Hornet
+    │   │   ├── verificar_maquinas.py, remover_containers.py, remover_imagens.py
+    │   │   ├── teste_uma_maquina.py, hornet_sem_fogbed.sh, teste_swarm.sh
+    │   │   ├── extract_hardware_distributed.py   # Hardware das máquinas
+    │   │   └── fogbed_exec.py                    # Execução distribuída com Fogbed (arquitetura anterior)
+    │   ├── analise/
+    │   │   └── grafico_evolucao.py               # Gráficos da evolução da confiança
+    │   └── resultados/                           # Saídas (ignoradas pelo git): local/, distribuido/, ssh/, hardware/
     └── src/
         ├── services/           # Serviços Zato (lógica principal)
         └── archives/           # devices.json → mapeamento no container
