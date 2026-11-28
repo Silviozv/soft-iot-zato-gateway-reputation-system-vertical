@@ -26,6 +26,7 @@ mas este script é quem conta o tempo e coleta. Quedas curtas de SSH são tolera
 import argparse
 import csv
 import getpass
+import glob
 import importlib.util
 import json
 import os
@@ -122,6 +123,14 @@ def carregar_config(caminho):
     cfg.REP_PRIOR_WEIGHT = getattr(cfg, "REP_PRIOR_WEIGHT", 5)   # se faltar, mantém o padrão do código (5)
     if not (isinstance(cfg.REP_PRIOR_WEIGHT, (int, float)) and cfg.REP_PRIOR_WEIGHT >= 0):
         erros.append(f"REP_PRIOR_WEIGHT {cfg.REP_PRIOR_WEIGHT!r} precisa ser um número >= 0")
+    # Limiares do perturbador (cenários antigos não têm as variáveis: troca única em 0.9)
+    cfg.PERTURBADOR_LIMIAR_ALTO = getattr(cfg, "PERTURBADOR_LIMIAR_ALTO", 0.9)
+    cfg.PERTURBADOR_LIMIAR_BAIXO = getattr(cfg, "PERTURBADOR_LIMIAR_BAIXO", None)
+    alto, baixo = cfg.PERTURBADOR_LIMIAR_ALTO, cfg.PERTURBADOR_LIMIAR_BAIXO
+    if not (isinstance(alto, (int, float)) and 0 < alto <= 1):
+        erros.append(f"PERTURBADOR_LIMIAR_ALTO {alto!r} fora de (0, 1]")
+    elif baixo is not None and not (isinstance(baixo, (int, float)) and 0 <= baixo < alto):
+        erros.append(f"PERTURBADOR_LIMIAR_BAIXO {baixo!r} precisa ficar entre 0 e o limiar alto ({alto})")
     # Escolha do provedor (cenários antigos não têm as variáveis: valem os padrões do código)
     cfg.SELECTION_MODE = getattr(cfg, "SELECTION_MODE", 0)
     cfg.TRUST_THRESHOLD = getattr(cfg, "TRUST_THRESHOLD", 0.5)
@@ -144,11 +153,48 @@ def carregar_config(caminho):
     # Nomes globais (únicos no Swarm)
     cfg.NOS_HORNET = {m: f"hornet-node{k}" for k, m in enumerate(cfg.MAQUINAS)}
     cfg.LIDER = cfg.MAQUINAS[0]
-    for i, g in enumerate(cfg.GATEWAYS):
+    nomear_gateways(cfg.GATEWAYS)
+    return cfg
+
+
+def nomear_gateways(gateways):
+    for i, g in enumerate(gateways):
         g["nome"] = f"gat{i}"
         g.setdefault("honestidade", 100)
         g["devices_nomes"] = [f"dev_{i}_{z}" for z in range(len(g["devices"]))]
-    return cfg
+
+
+def rodadas_completas(cfg):
+    """Quantas run_* desta configuração já têm status 'completo' no meta.json."""
+    base = os.path.join(PASTA_SAIDA, cfg.NOME)
+    total = 0
+    for meta in glob.glob(os.path.join(base, "run_*", "meta.json")):
+        try:
+            total += json.load(open(meta)).get("status") == "completo"
+        except (OSError, json.JSONDecodeError):
+            pass
+    return total
+
+
+def preparar_rodada(cfg):
+    """Se o cenário define GATEWAYS_DA_RODADA(k), sorteia os maliciosos da k-ésima rodada completa.
+
+    k = rodadas completas já salvas + 1. Assim, a rodada k usa a mesma semente nos três pesos,
+    e uma rodada que falhou é refeita com o mesmo sorteio. Retorna k (ou None, sem sorteio).
+    """
+    funcao = getattr(cfg, "GATEWAYS_DA_RODADA", None)
+    if not callable(funcao):
+        return None
+    k = rodadas_completas(cfg) + 1
+    gateways = funcao(k)
+    if [g["maquina"] for g in gateways] != [g["maquina"] for g in cfg.GATEWAYS]:
+        raise Erro("GATEWAYS_DA_RODADA mudou a distribuição dos gateways entre as máquinas")
+    nomear_gateways(gateways)
+    cfg.GATEWAYS = gateways
+    mal_g = sum(g["tipo"] != "honesto" for g in gateways)
+    mal_d = sum(d < 100 for g in gateways for d in g["devices"])
+    log(f"  Sorteio da rodada {k}: {mal_g} gateway(s) e {mal_d} device(s) maliciosos")
+    return k
 
 
 def resumo_config(cfg):
@@ -156,6 +202,10 @@ def resumo_config(cfg):
           f"{cfg.RODADAS} rodada(s) x {cfg.MINUTOS} min | credibilidade modo {cfg.REP_CREDIBILITY_MODE} | "
           f"peso do device {cfg.DEVICE_REPUTATION_WEIGHT}% | exploração {cfg.EXPLORATION_RATE}% | "
           f"peso da reputação inicial {cfg.REP_PRIOR_WEIGHT}")
+    if any(g["tipo"] == "perturbador" for g in cfg.GATEWAYS):
+        volta = (f"volta a honesto abaixo de {cfg.PERTURBADOR_LIMIAR_BAIXO}"
+                 if cfg.PERTURBADOR_LIMIAR_BAIXO is not None else "sem volta a honesto")
+        print(f"Perturbador: malicioso acima de {cfg.PERTURBADOR_LIMIAR_ALTO} | {volta}")
     if cfg.SELECTION_MODE == 1:
         print(f"Seleção probabilística: novatos em {cfg.EXPLORATION_RATE}% das escolhas | "
               f"limiar {cfg.TRUST_THRESHOLD} | mínimo de {cfg.MIN_EVALUATORS} avaliadores | "
@@ -528,6 +578,8 @@ def env_gateway(cfg, g, hornet_ip):
         "Zato_TRUST_THRESHOLD": str(cfg.TRUST_THRESHOLD),
         "Zato_MIN_EVALUATORS": str(cfg.MIN_EVALUATORS),
         "Zato_SELECTION_EXPONENT": str(cfg.SELECTION_EXPONENT),
+        "Zato_DISTURBING_HIGH_THRESHOLD": str(cfg.PERTURBADOR_LIMIAR_ALTO),
+        "Zato_DISTURBING_LOW_THRESHOLD": "" if cfg.PERTURBADOR_LIMIAR_BAIXO is None else str(cfg.PERTURBADOR_LIMIAR_BAIXO),
         "Zato_GROUP": "cloud/c1",
     }
 
@@ -807,6 +859,14 @@ def coletar(cfg, inicio=None, fim=None, extra_meta=None, recursos=None):
                    "gateways": resultados}, f, ensure_ascii=False, indent=2)
 
     status = "completo" if all(r["status"] == "sucesso" for r in resultados.values()) else "parcial"
+    # Se este computador suspender durante a rodada, os gateways seguem rodando e a rodada
+    # passa muito dos MINUTOS previstos (requisições a mais, recursos sem amostras): descarta.
+    if inicio and fim and status == "completo":
+        duracao = (fim - inicio).total_seconds() / 60
+        if duracao > cfg.MINUTOS + 2:
+            status = "tempo_excedido"
+            log(f"  [!] A rodada durou {duracao:.1f} min (previstos {cfg.MINUTOS}): este computador "
+                "provavelmente suspendeu. Ela não conta como completa e será refeita.")
 
     info_recursos = None
     if recursos is not None:
@@ -846,6 +906,8 @@ def coletar(cfg, inicio=None, fim=None, extra_meta=None, recursos=None):
         "trust_threshold": cfg.TRUST_THRESHOLD,
         "min_evaluators": cfg.MIN_EVALUATORS,
         "selection_exponent": cfg.SELECTION_EXPONENT,
+        "perturbador_limiar_alto": cfg.PERTURBADOR_LIMIAR_ALTO,
+        "perturbador_limiar_baixo": cfg.PERTURBADOR_LIMIAR_BAIXO,
         "img_gateway": cfg.IMG_GATEWAY,
         "img_device": cfg.IMG_DEVICE,
         "gateways": [{k: g[k] for k in ("nome", "maquina", "tipo", "honestidade", "devices")} for g in cfg.GATEWAYS],
@@ -857,6 +919,18 @@ def coletar(cfg, inicio=None, fim=None, extra_meta=None, recursos=None):
         json.dump(meta, f, ensure_ascii=False, indent=2)
     log(f"  Rodada salva em {pasta} (status: {status})")
     return pasta, status
+
+
+def compactar_em_segundo_plano(pasta):
+    """Compacta os logs da rodada (analise/compactar_resultados.py) sem segurar a próxima rodada.
+
+    Roda neste computador, então não interfere nas medições das máquinas do laboratório.
+    A saída vai para <rodada>/compactacao.log; se falhar, os originais ficam intactos.
+    """
+    script = os.path.join(DIR_SCRIPTS, "analise", "compactar_resultados.py")
+    saida = open(os.path.join(pasta, "compactacao.log"), "w", encoding="utf-8")
+    log(f"  Compactando os logs da rodada em segundo plano ({os.path.basename(pasta)}/compactacao.log)")
+    return subprocess.Popen([sys.executable, script, pasta], stdout=saida, stderr=subprocess.STDOUT)
 
 
 # =====================================================================
@@ -889,10 +963,11 @@ def acao_iniciar(cfg, manter):
     montar_swarm(cfg)
     ips = subir_tangle(cfg)
 
-    resumo = []
+    resumo, compactacoes = [], []
     try:
         for r in range(1, cfg.RODADAS + 1):
             log(f"[5/6] RODADA {r}/{cfg.RODADAS}")
+            ordem = preparar_rodada(cfg)
             try:
                 subir_gateways_devices(cfg, ips)
             except Erro as e:
@@ -922,8 +997,10 @@ def acao_iniciar(cfg, manter):
 
             pasta, status = coletar(cfg, inicio, fim, {
                 "rodada": r, "tangle": ips, "diferenca_relogios_s": relogios, "nucleos_cpu": nucleos,
-                "containers_que_pararam": sorted(avisados)}, recursos=coletor)
+                "containers_que_pararam": sorted(avisados), "sorteio_rodada": ordem}, recursos=coletor)
             resumo.append((r, pasta, status))
+            if status == "completo":
+                compactacoes.append(compactar_em_segundo_plano(pasta))
             remover_gateways_devices(cfg)
             if r < cfg.RODADAS:
                 log(f"  Pausa de {cfg.INTERVALO_ENTRE_RODADAS} s...")
@@ -933,6 +1010,10 @@ def acao_iniciar(cfg, manter):
         raise SystemExit(1)
 
     log("[6/6] Finalizando...")
+    if any(p.poll() is None for p in compactacoes):
+        log("  Esperando terminar a compactação das últimas rodadas...")
+    for p in compactacoes:
+        p.wait()
     if manter:
         print("    --manter: Tangle e Swarm continuam no ar (use 'parar' depois).")
     else:

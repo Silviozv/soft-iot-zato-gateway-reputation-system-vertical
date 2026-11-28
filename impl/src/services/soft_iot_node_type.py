@@ -47,7 +47,9 @@ class NodeTypeManager:
                         f"selecao={os.environ.get('Zato_SELECTION_MODE', '-')} "
                         f"limiar={os.environ.get('Zato_TRUST_THRESHOLD', '-')} "
                         f"min_avaliadores={os.environ.get('Zato_MIN_EVALUATORS', '-')} "
-                        f"expoente={os.environ.get('Zato_SELECTION_EXPONENT', '-')}"
+                        f"expoente={os.environ.get('Zato_SELECTION_EXPONENT', '-')} "
+                        f"perturbador_alto={os.environ.get('Zato_DISTURBING_HIGH_THRESHOLD', '-')} "
+                        f"perturbador_baixo={os.environ.get('Zato_DISTURBING_LOW_THRESHOLD', '-')}"
                     )
                     
                     # Inicializa a conduta baseada no tipo
@@ -77,7 +79,7 @@ class NodeTypeManager:
         elif self._node_type == 3:
             self._current_conduct = "SELFISH" 
             
-        # 4 - Perturbador (Lógica fiel ao Java)
+        # 4 - Perturbador (as trocas de fase ficam em ChangeDisturbingNodeBehaviorTask)
         elif self._node_type == 4:
             if behavior_changed:
                 # Segunda Fase: Atingiu o limiar. Começa a perturbar baseado na taxa.
@@ -156,14 +158,39 @@ class NodeEvaluationService(Service):
         return
     
 
+def disturbing_thresholds():
+    """
+    Limiares do perturbador, lidos das variáveis de ambiente.
+      Zato_DISTURBING_HIGH_THRESHOLD: passa a agir como malicioso quando a reputação
+          passa deste valor (padrão 0.9).
+      Zato_DISTURBING_LOW_THRESHOLD: volta a agir como honesto quando a reputação fica
+          abaixo deste valor. Vazio ou ausente: nunca volta (comportamento original).
+    """
+    try:
+        high = float(os.environ.get('Zato_DISTURBING_HIGH_THRESHOLD', '') or 0.9)
+    except ValueError:
+        high = 0.9
+    try:
+        low_env = os.environ.get('Zato_DISTURBING_LOW_THRESHOLD', '')
+        low = float(low_env) if low_env not in ('', 'None', 'none') else None
+    except ValueError:
+        low = None
+    if low is not None and low >= high:
+        logger.error(f"Limiar baixo {low} >= limiar alto {high}. Limiar baixo desativado.")
+        low = None
+    return high, low
+
+
 class ChangeDisturbingNodeBehaviorTask(Service):
     """
     Task para alterar o comportamento de um nó do tipo Perturbador (Tipo 4).
-    Versão otimizada: Consulta a reputação local em vez de recalcular.
+    Consulta a reputação local em vez de recalcular.
+
+    Fase honesta -> maliciosa quando a reputação passa do limiar alto.
+    Fase maliciosa -> honesta quando a reputação fica abaixo do limiar baixo (se definido).
+    Sem limiar baixo, a troca acontece uma única vez, como no Disturbing.java.
     """
     name = 'soft-iot.reputation.task.change_disturbing_behavior'
-
-    REPUTATION_THRESHOLD = 0.9
 
     def handle(self):
         self.logger.debug("Executando ChangeDisturbingNodeBehaviorTask...")
@@ -175,20 +202,27 @@ class ChangeDisturbingNodeBehaviorTask(Service):
             self.response.payload = {"status": "ignored", "message": "not_disturbing_node"}
             return
 
-        if  gs_manager.get_behavior_changed():
+        high, low = disturbing_thresholds()
+        changed = gs_manager.get_behavior_changed()
+
+        if changed and low is None:
             self.response.payload = {"status": "ignored", "message": "already_changed"}
             return
 
         reputation_value = gs_manager.get_reputation()
-        
+
         self.logger.debug(f"Reputação lida do armazenamento local: {reputation_value}")
 
-        if reputation_value > self.REPUTATION_THRESHOLD:
-            self.logger.info(f"[CONDUTA] mudou reputacao={reputation_value} limiar={self.REPUTATION_THRESHOLD}")
-            
+        if not changed and reputation_value > high:
+            self.logger.info(f"[CONDUTA] mudou para=malicioso reputacao={reputation_value} limiar={high}")
             gs_manager.set_behavior_changed(True)
-            
             self.response.payload = {"status": "success", "behavior_changed": True}
-        else:
+
+        elif changed and reputation_value < low:
+            self.logger.info(f"[CONDUTA] mudou para=honesto reputacao={reputation_value} limiar={low}")
+            gs_manager.set_behavior_changed(False)
             self.response.payload = {"status": "success", "behavior_changed": False}
-        
+
+        else:
+            self.response.payload = {"status": "success", "behavior_changed": changed}
+
