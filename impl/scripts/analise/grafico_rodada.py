@@ -18,8 +18,8 @@ Os horários são corrigidos pela diferença de relógio de cada máquina
 (meta.json -> diferenca_relogios_s), quando existir.
 
 Uso:
-  python3 grafico_evolucao.py ../resultados/distribuido/cenario_c3/run_1
-  python3 grafico_evolucao.py <run> --observadores gat2 gat4 --pdf
+  python3 grafico_rodada.py ../resultados/distribuido/relatorio_c2_peso50/run_1
+  python3 grafico_rodada.py <run> --observadores gat2 gat4 --pdf
 """
 
 import argparse
@@ -29,6 +29,8 @@ import json
 import os
 from collections import Counter, defaultdict
 from datetime import datetime
+
+from abrir_gz import abrir_texto, existe
 
 import matplotlib
 
@@ -86,7 +88,7 @@ def ler_csvs(pasta, gateways):
 def ler_ranking(caminho):
     """Lê as linhas 'RANKING:' de um log: lista de (horário, ranking)."""
     pontos = []
-    with open(caminho, errors="replace") as f:
+    with abrir_texto(caminho) as f:
         for linha in f:
             i = linha.find("RANKING: [")
             if i < 0:
@@ -121,7 +123,7 @@ def series_do_ranking(pasta, observadores, ids, corrigir):
     rep, cd = defaultdict(list), defaultdict(list)
     for obs in observadores:
         caminho = os.path.join(pasta, f"{obs}.log")
-        if not os.path.exists(caminho):
+        if not existe(caminho):
             print(f"[aviso] não achei {caminho}")
             continue
         print(f"Lendo o ranking de {obs}.log...")
@@ -276,7 +278,7 @@ def salvar(fig, saida, formatos):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("pasta", help="pasta da execução (ex.: ../resultados/distribuido/cenario_c3/run_1)")
+    ap.add_argument("pasta", help="pasta da execução (ex.: ../resultados/distribuido/relatorio_c2_peso50/run_1)")
     ap.add_argument("--observadores", nargs="+",
                     help="gateways cujos logs fornecem R e confiança dos devices (padrão: os 2 primeiros honestos)")
     ap.add_argument("--pdf", action="store_true", help="salva também em PDF (vetorial, bom para o LaTeX)")

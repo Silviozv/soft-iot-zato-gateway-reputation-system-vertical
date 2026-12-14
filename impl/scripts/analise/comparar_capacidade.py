@@ -7,7 +7,7 @@ Para cada execução mostra, desconsiderando os primeiros minutos (aquecimento):
   - tempo das leituras e escritas na Tangle (linhas LEDGER_TEMPO dos logs)
 
 Uso (de impl/scripts/analise):
-  python3 capacidade.py ../resultados/distribuido/capacidade_d4/run_1 \
+  python3 comparar_capacidade.py ../resultados/distribuido/capacidade_d4/run_1 \
                         ../resultados/distribuido/capacidade_d7/run_1 \
                         ../resultados/distribuido/capacidade_d10/run_1
 A primeira execução é a referência: as outras mostram a variação em relação a ela.
@@ -21,6 +21,8 @@ import os
 import re
 from collections import defaultdict
 from datetime import datetime
+
+from abrir_gz import abrir_texto, listar
 
 FMT_CSV = "%Y-%m-%d %H:%M:%S"
 LEDGER = re.compile(r"LEDGER_TEMPO (leitura|escrita) ([\d.]+) ms")
@@ -96,8 +98,8 @@ def analisar(pasta, aquecimento_s):
 
     # Tempo na Tangle (todas as linhas: o log não tem o tempo relativo ao início)
     leit, escr = [], []
-    for caminho in glob.glob(os.path.join(pasta, "gat*.log")):
-        with open(caminho, errors="replace") as f:
+    for caminho in listar(pasta, "gat*.log"):
+        with abrir_texto(caminho) as f:
             for linha in f:
                 m = LEDGER.search(linha)
                 if m:
