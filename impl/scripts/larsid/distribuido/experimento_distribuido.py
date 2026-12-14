@@ -55,7 +55,7 @@ SUBREDE = "10.20.0.0/16"
 ROTULO = "tcc.distribuido=1"           # todos os containers do experimento levam este rótulo
 IMG_HORNET = "larsid/fogbed-iota-node:v3.0.4-beta"
 IMG_AUX = "busybox:1.36"               # testes de rede e coleta pela rede overlay
-TEMPLATES = os.path.join(DIR_LARSID, "hornet_config")
+TEMPLATES = os.path.join(DIR_LARSID, "config_hornet")
 PASTA_SAIDA = os.path.join(DIR_SCRIPTS, "resultados", "distribuido")
 
 ZATO_PORT = "11223"
@@ -67,7 +67,7 @@ DEVICE_REGISTER_TIMEOUT = 180
 DEVICE_START_DELAY = 5
 INTERVALO_RECURSOS = 30            # segundos entre as amostras do docker stats
 
-# Ajustes da Tangle (mesmos do fogbed_tangle_local.py / hornet_sem_fogbed.sh)
+# Ajustes da Tangle (mesmos do tangle_local.py / subir_tangle.sh)
 MIN_POW_SCORE = 100
 MAX_RESULTS = 50000
 SNAPSHOT_DEPTH = 500
@@ -392,7 +392,7 @@ def desfazer_swarm(cfg):
 # =====================================================================
 
 def gerar_config_hornet(modelo, nome, coo_pub_key, total_nos, coo_intervalo=None):
-    """Mesmos ajustes do patch_hornet_templates() do fogbed_tangle_local.py."""
+    """Mesmos ajustes do patch_hornet_templates() do tangle_local.py."""
     with open(os.path.join(TEMPLATES, modelo), encoding="utf-8") as f:
         cfg = json.load(f)
     cfg.setdefault("protocol", {})["minPoWScore"] = MIN_POW_SCORE
@@ -549,7 +549,7 @@ def ips_tangle(cfg):
 # =====================================================================
 
 def env_gateway(cfg, g, hornet_ip):
-    """Mesmas variáveis do exec_architecture_local_continuous.py."""
+    """Mesmas variáveis do executar_local_continuo.py."""
     return {
         "Zato_Dashboard_Password": "123456",
         "ZATO_SSH_PASSWORD": "123456",

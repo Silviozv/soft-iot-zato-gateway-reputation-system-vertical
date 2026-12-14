@@ -83,7 +83,7 @@ O cálculo de reputação e credibilidade segue as definições de Santos [[12]]
 | Cliente de eventos do gateway | `paho-mqtt`, com decodificação própria do formato binário da mensagem |
 | Unidade de dados | *Message*, com payload de indexação (`index` + `data`) |
 | Portas do Hornet | REST: `14265`; MQTT (eventos): `1883` |
-| `minPoWScore` | **100** na Tangle local (`fogbed_tangle_local.py`); o padrão do `fogledgerIota` é 2000 |
+| `minPoWScore` | **100** na Tangle local (`tangle_local.py`); o padrão do `fogledgerIota` é 2000 |
 
 A terminologia deste projeto (`message`, `messageId`, `/message`) segue a Chrysalis. Em versões posteriores (Stardust) esses termos mudam para *block* e *tagged data*.
 
@@ -434,7 +434,7 @@ Ajuste intervalos e `initial_delay` ao tempo de boot dos containers.
 
 É o modo usado atualmente nos testes. São dois scripts, executados em terminais separados.
 
-### 1. Tangle: `impl/scripts/local/fogbed_tangle_local.py`
+### 1. Tangle: `impl/scripts/local/tangle_local.py`
 
 Sobe com o Fogbed uma Tangle privada com 1 nó Hornet (`node0`), 1 coordenador (milestone a cada 60 s) e 1 spammer. A API **não** é criada aqui, porque vem dentro de cada gateway.
 
@@ -453,7 +453,7 @@ Entre a criação (`IotaBasic`) e a inicialização (`start_network`), `patch_ho
 
 Portas no host: `1881` (dashboard), `1894` (MQTT) e `14265` (REST). No fim, o script imprime o IP do `node0`: use-o como `HORNET_IP` no próximo script. Para encerrar, digite `p`.
 
-### 2. Gateways e dispositivos: `impl/scripts/local/exec_architecture_local_continuous.py`
+### 2. Gateways e dispositivos: `impl/scripts/local/executar_local_continuo.py`
 
 Executa N rodadas de X minutos e coleta os dados de cada uma. A Tangle precisa estar no ar.
 
@@ -463,17 +463,17 @@ Executa N rodadas de X minutos e coleta os dados de cada uma. A Tangle precisa e
 - **Saída**, em `impl/scripts/resultados/local/run_<N>/`: `gat<i>.log` (`docker logs`), `gat<i>_requests.csv` (tabela de requisições), `dados_consolidados.json` (estado de todos os gateways, via `/soft-iot/reputation/task/get-data`) e `meta.json` (parâmetros da rodada).
 
 ```bash
-python3 impl/scripts/local/fogbed_tangle_local.py                                   # terminal 1
-python3 impl/scripts/local/exec_architecture_local_continuous.py --runs 5 --minutes 10   # terminal 2
+python3 impl/scripts/local/tangle_local.py                                   # terminal 1
+python3 impl/scripts/local/executar_local_continuo.py --runs 5 --minutes 10   # terminal 2
 ```
 
 ---
 
 ## Execução experimental distribuída (Fogbed)
 
-> **Atenção:** `fogbed_exec.py` ainda segue a arquitetura anterior (ponte ZMQ e Tangle Hornet API em containers separados) e não foi atualizado para a imagem com a API embutida e o MQTT direto. Para usá-lo, é preciso remover a ponte e a API e passar aos gateways as variáveis da seção [Variáveis de ambiente](#variáveis-de-ambiente).
+> **Atenção:** `executar_fogbed.py` ainda segue a arquitetura anterior (ponte ZMQ e Tangle Hornet API em containers separados) e não foi atualizado para a imagem com a API embutida e o MQTT direto. Para usá-lo, é preciso remover a ponte e a API e passar aos gateways as variáveis da seção [Variáveis de ambiente](#variáveis-de-ambiente).
 
-Script: **`impl/scripts/larsid/fogbed_exec.py`**. Monta um `FogbedDistributedExperiment` em que **todos os componentes são containers Docker** na rede emulada `10.0.0.0/8`. O [Fogbed](https://larsid.github.io/fogbed/) permite distribuir os containers em várias máquinas físicas (workers).
+Script: **`impl/scripts/larsid/executar_fogbed.py`**. Monta um `FogbedDistributedExperiment` em que **todos os componentes são containers Docker** na rede emulada `10.0.0.0/8`. O [Fogbed](https://larsid.github.io/fogbed/) permite distribuir os containers em várias máquinas físicas (workers).
 
 1. **`criar_tangle`**: rede IOTA privada (`IotaBasic`), com um nó Hornet por worker. O README original cita coordenador e spammer.
 2. **`patch_hornet_templates`**: altera `restAPI.limits.maxResults` (1000 → 50000) e `snapshots.depth` (50 → 500). 
@@ -681,7 +681,7 @@ Os serviços Python ficam em `impl/src/services/` e são carregados pelo runtime
 - Testar outros algoritmos de confiança e outros valores dos parâmetros (pesos e limiares), analisando o impacto na identificação de nós maliciosos.
 - Incorporar um mecanismo para detectar a não colaboração (nó egoísta).
 - Adicionar exploração à escolha da dupla gateway/dispositivo (por exemplo, sorteio entre empates ou uma fração de escolhas aleatórias).
-- Atualizar `fogbed_exec.py` para a imagem com a API embutida e o MQTT direto, e executar em vários workers.
+- Atualizar `executar_fogbed.py` para a imagem com a API embutida e o MQTT direto, e executar em vários workers.
 
 ---
 
@@ -706,18 +706,26 @@ myproject/
 └── impl/
     ├── scripts/
     │   ├── local/                                # Execução em uma máquina
-    │   │   ├── fogbed_tangle_local.py            # Tangle local (Hornet + coordenador + spammer)
-    │   │   ├── exec_architecture_local_continuous.py # Rodadas com gateways e dispositivos + coleta
-    │   │   └── exec_architecture_local.py        # Execução local (arquitetura anterior)
+    │   │   ├── tangle_local.py                   # Tangle local (Hornet + coordenador + spammer)
+    │   │   ├── executar_local_continuo.py        # Rodadas com gateways e dispositivos + coleta
+    │   │   └── executar_local_antigo.py          # Execução local (arquitetura anterior)
     │   ├── larsid/                               # Máquinas do laboratório (SSH)
     │   │   ├── distribuido/                      # Experimento distribuído (Docker Swarm), cenários e README
-    │   │   ├── hornet_config/                    # Modelos de configuração do Hornet
+    │   │   ├── config_hornet/                    # Modelos de configuração do Hornet
     │   │   ├── verificar_maquinas.py, remover_containers.py, remover_imagens.py
-    │   │   ├── teste_uma_maquina.py, hornet_sem_fogbed.sh, teste_swarm.sh
-    │   │   ├── extract_hardware_distributed.py   # Hardware das máquinas
-    │   │   └── fogbed_exec.py                    # Execução distribuída com Fogbed (arquitetura anterior)
-    │   ├── analise/
-    │   │   └── grafico_evolucao.py               # Gráficos da evolução da confiança
+    │   │   ├── teste_uma_maquina.py, subir_tangle.sh, teste_swarm.sh
+    │   │   ├── extrair_hardware.py               # Hardware das máquinas
+    │   │   └── executar_fogbed.py                # Execução distribuída com Fogbed (arquitetura anterior)
+    │   ├── analise/                              # Métricas, tabelas e figuras
+    │   │   ├── metricas.py                       # Métricas de cada cenário e valor de β
+    │   │   ├── gerar_tabelas.py                  # Tabelas da seção de resultados (LaTeX)
+    │   │   ├── figura_cenario.py                 # Evolução da confiança de honestos e maliciosos
+    │   │   ├── figura_reputacao_gateways.py      # Reputação dos Gateways por Devices maliciosos
+    │   │   ├── figura_confianca_devices.py       # Confiança dos Devices por tipo do Gateway dono
+    │   │   ├── grafico_rodada.py                 # Gráficos de uma rodada
+    │   │   ├── comparar_capacidade.py            # Comparação dos testes de capacidade
+    │   │   ├── compactar_resultados.py           # Compacta os logs das rodadas completas
+    │   │   └── abrir_gz.py                       # Leitura de logs compactados
     │   └── resultados/                           # Saídas (ignoradas pelo git): local/, distribuido/, ssh/, hardware/
     └── src/
         ├── services/           # Serviços Zato (lógica principal)

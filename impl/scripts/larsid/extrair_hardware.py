@@ -7,9 +7,9 @@ Coleta, via SSH, as informações de hardware das máquinas do laboratório
 Os dados servem para estimar quantos gateways cada máquina aguenta.
 
 Uso:
-    python3 extract_hardware_distributed.py              # só hardware
-    python3 extract_hardware_distributed.py --bench      # hardware + benchmark de CPU
-    python3 extract_hardware_distributed.py --maquinas larsid01 larsid05
+    python3 extrair_hardware.py              # só hardware
+    python3 extrair_hardware.py --bench      # hardware + benchmark de CPU
+    python3 extrair_hardware.py --maquinas larsid01 larsid05
 
 Saída: impl/scripts/resultados/hardware/collect_<N>/hardware_<data>.json e hardware_<data>.csv
 """

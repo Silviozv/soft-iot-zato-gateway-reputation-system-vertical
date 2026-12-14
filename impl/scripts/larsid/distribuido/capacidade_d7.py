@@ -3,7 +3,7 @@ Teste de capacidade D7: 7 gateways por máquina, em 3 máquinas (21 gateways no 
 
 Mede o limite de uma máquina: o total de gateways fica perto de 20 em todos os testes
 (D4, D7, D10) e só muda quantos ficam em cada máquina. Compare com o D4 (referência) usando
-    python3 ../../analise/capacidade.py ../../resultados/distribuido/capacidade_d4/run_1 ...
+    python3 ../../analise/comparar_capacidade.py ../../resultados/distribuido/capacidade_d4/run_1 ...
 
 Todos honestos, com exploração ligada para todos os gateways trabalharem.
 

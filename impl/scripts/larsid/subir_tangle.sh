@@ -6,23 +6,23 @@
 # Reproduz os passos do IotaBasic.start_network() do FogLedger-Iota
 # (configureNodes, setupIdentities, extractPeerID, copySnapshotToNodes,
 # setupCoordinator, bootstrapCoordinator, startContainers) com os ajustes
-# do fogbed_tangle_local.py:
+# do tangle_local.py:
 #   - sem spammer (o container nem é criado)
 #   - minPoWScore baixo, maxResults alto, snapshots.depth maior
 #   - plugins de rede pública desligados, pruning para execuções longas
 #
 # Não depende do Fogbed nem do pacote fogledgerIota: os modelos de
-# configuração ficam em hornet_config/ e o snapshot inicial é gerado
+# configuração ficam em config_hornet/ e o snapshot inicial é gerado
 # pelo próprio Hornet da imagem.
 #
 # Uso:
-#   ./hornet_sem_fogbed.sh            # 2 nós + coordenador
-#   ./hornet_sem_fogbed.sh 4          # 4 nós + coordenador
-#   ./hornet_sem_fogbed.sh parar      # remove os containers da Tangle
+#   ./subir_tangle.sh            # 2 nós + coordenador
+#   ./subir_tangle.sh 4          # 4 nós + coordenador
+#   ./subir_tangle.sh parar      # remove os containers da Tangle
 #
 # Opções (variáveis de ambiente):
 #   REDE=bridge        rede Docker (padrão: bridge, a mesma dos gateways do
-#                      exec_architecture_local_continuous.py)
+#                      executar_local_continuo.py)
 #   PREFIXO=hornet     prefixo dos nomes dos containers
 #   COO_INTERVALO=60s  intervalo entre milestones do coordenador
 #   PUBLICAR_PORTAS=1  publica as portas do node0 no host (0 para não publicar)
@@ -36,14 +36,14 @@ COO_INTERVALO="${COO_INTERVALO:-60s}"
 PUBLICAR_PORTAS="${PUBLICAR_PORTAS:-1}"
 ROTULO="tcc.tangle=${PREFIXO}"
 
-# Ajustes vindos do fogbed_tangle_local.py
+# Ajustes vindos do tangle_local.py
 MIN_POW_SCORE=100            # padrão do FogLedger-Iota: 2000
 MAX_RESULTS=50000            # padrão do Hornet: 1000
 SNAPSHOT_DEPTH=500           # padrão do modelo: 50
 MAX_MILESTONES_TO_KEEP=5000  # pruning (~83 h com milestone a cada 60 s)
 
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TEMPLATES="${TEMPLATES:-${DIR_SCRIPT}/hornet_config}"
+TEMPLATES="${TEMPLATES:-${DIR_SCRIPT}/config_hornet}"
 
 COO="${PREFIXO}-coo"
 
@@ -105,7 +105,7 @@ fi
 echo "==> Subindo ${N_NOS} nó(s) + coordenador (parados, como o Fogbed faz)..."
 for nome in "${NOS[@]}"; do
     portas=()
-    # Mesmas portas do node0 no fogbed_tangle_local.py: dashboard, MQTT e API REST
+    # Mesmas portas do node0 no tangle_local.py: dashboard, MQTT e API REST
     if [ "$nome" = "${NOS[0]}" ] && [ "$PUBLICAR_PORTAS" = 1 ]; then
         portas=(-p 1881:8081 -p 1894:1883 -p 14265:14265)
     fi
@@ -131,7 +131,7 @@ echo "    chave pública: ${COO_PUB_KEY}"
 
 # ---------------------------------------------------------------------
 echo "==> [configureNodes] Gerando config.json de cada container..."
-# Aplica os mesmos ajustes do patch_hornet_templates() do fogbed_tangle_local.py
+# Aplica os mesmos ajustes do patch_hornet_templates() do tangle_local.py
 python3 - "$TEMPLATES" "$TRAB" "$COO" "$COO_INTERVALO" "$COO_PUB_KEY" \
     "$MIN_POW_SCORE" "$MAX_RESULTS" "$SNAPSHOT_DEPTH" "$MAX_MILESTONES_TO_KEEP" "${TODOS[@]}" <<'PY'
 import json, os, sys
@@ -316,7 +316,7 @@ for nome in "${NOS[@]}"; do
 done
 echo "  ${COO}: ${IP[$COO]}"
 echo ""
-echo "Use o IP de um nó como HORNET_IP no exec_architecture_local_continuous.py."
+echo "Use o IP de um nó como HORNET_IP no executar_local_continuo.py."
 [ "$PUBLICAR_PORTAS" = 1 ] && echo "No host: API http://localhost:14265 | MQTT localhost:1894 | dashboard http://localhost:1881 (node0)"
 echo ""
 echo "Logs:"

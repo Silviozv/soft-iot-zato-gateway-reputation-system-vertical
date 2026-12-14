@@ -2,8 +2,8 @@
 Teste do sistema em UMA máquina do laboratório, controlado do seu computador por SSH.
 
 Na máquina escolhida:
-  1. sobe a Tangle sem Fogbed (hornet_sem_fogbed.sh: 1 nó + coordenador)
-  2. roda o exec_architecture_local_continuous.py (sem modificá-lo) com 4 gateways
+  1. sobe a Tangle sem Fogbed (subir_tangle.sh: 1 nó + coordenador)
+  2. roda o executar_local_continuo.py (sem modificá-lo) com 4 gateways
      e 2 devices por gateway, em segundo plano (nohup): se o SSH cair, o teste continua
   3. no fim, traz os resultados para resultados/ssh/<maquina>/ no seu computador e derruba a Tangle
 
@@ -40,7 +40,7 @@ MAQUINA_PADRAO = "larsid01"
 RODADAS_PADRAO = 1
 MINUTOS_PADRAO = 10
 
-# 4 gateways (mesma configuração do exec_architecture_local_continuous.py)
+# 4 gateways (mesma configuração do executar_local_continuo.py)
 GATEWAYS = [
     {"node_type": 1, "honesty_rate": 100},
     {"node_type": 1, "honesty_rate": 100},
@@ -60,14 +60,14 @@ DIR_SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA_LOCAL = os.path.join(DIR_SCRIPTS, "resultados", "ssh")
 
 DIR_LARSID = os.path.dirname(os.path.abspath(__file__))
-EXEC_SCRIPT = os.path.join(DIR_SCRIPTS, "local", "exec_architecture_local_continuous.py")
-TANGLE_SCRIPT = os.path.join(DIR_LARSID, "hornet_sem_fogbed.sh")
-TANGLE_CONFIG = os.path.join(DIR_LARSID, "hornet_config")
+EXEC_SCRIPT = os.path.join(DIR_SCRIPTS, "local", "executar_local_continuo.py")
+TANGLE_SCRIPT = os.path.join(DIR_LARSID, "subir_tangle.sh")
+TANGLE_CONFIG = os.path.join(DIR_LARSID, "config_hornet")
 
 # Nomes de containers que o teste usa (para checar conflitos antes de começar)
 PADRAO_CONTAINERS = re.compile(r"^(gat\d+|dev_\d+_\d+|hornet-node\d+|hornet-coo)$")
 
-# Executado na máquina remota: troca constantes do exec_architecture_local_continuous.py
+# Executado na máquina remota: troca constantes do executar_local_continuo.py
 # sem modificar o arquivo e usa urllib se a biblioteca requests não estiver instalada.
 LANCADOR = r'''
 import json, os, sys, types
@@ -107,7 +107,7 @@ except ImportError:
     sys.modules["requests"] = shim
     print("[INFO] Biblioteca requests ausente: usando urllib.")
 
-import exec_architecture_local_continuous as e
+import executar_local_continuo as e
 
 for chave, valor in cfg["constantes"].items():
     setattr(e, chave, valor)
@@ -159,7 +159,7 @@ def pasta_remota():
 # =====================================================================
 
 def ler_imagens():
-    """Lê IMG_GATEWAY e IMG_DEVICE do exec_architecture_local_continuous.py."""
+    """Lê IMG_GATEWAY e IMG_DEVICE do executar_local_continuo.py."""
     texto = open(EXEC_SCRIPT, encoding="utf-8").read()
     imagens = {}
     for nome in ("IMG_GATEWAY", "IMG_DEVICE"):
@@ -214,9 +214,9 @@ def enviar_arquivos(maquina, rodadas, minutos, imagens):
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        tar.add(EXEC_SCRIPT, arcname="exec_architecture_local_continuous.py")
-        tar.add(TANGLE_SCRIPT, arcname="hornet_sem_fogbed.sh")
-        tar.add(TANGLE_CONFIG, arcname="hornet_config")
+        tar.add(EXEC_SCRIPT, arcname="executar_local_continuo.py")
+        tar.add(TANGLE_SCRIPT, arcname="subir_tangle.sh")
+        tar.add(TANGLE_CONFIG, arcname="config_hornet")
         for nome, conteudo in (("lancador.py", LANCADOR),
                                ("config_teste.json", json.dumps(config, indent=2))):
             dados = conteudo.encode("utf-8")
@@ -243,8 +243,8 @@ def baixar_imagens(maquina, imagens):
 def subir_tangle(maquina):
     print(f"==> [4/6] Subindo a Tangle ({NOS_TANGLE} nó + coordenador)...")
     saida = ssh_ok(maquina,
-                   f"cd {pasta_remota()} && chmod +x hornet_sem_fogbed.sh && "
-                   f"PUBLICAR_PORTAS=0 ./hornet_sem_fogbed.sh {NOS_TANGLE} > tangle.log 2>&1; "
+                   f"cd {pasta_remota()} && chmod +x subir_tangle.sh && "
+                   f"PUBLICAR_PORTAS=0 ./subir_tangle.sh {NOS_TANGLE} > tangle.log 2>&1; "
                    f"status=$?; tail -n 25 tangle.log; exit $status",
                    timeout=900, mensagem="Falha ao subir a Tangle")
     print("    " + "\n    ".join(saida.strip().splitlines()[-12:]))
@@ -326,7 +326,7 @@ def coletar(maquina):
 
 def derrubar_tangle(maquina):
     print("==> Derrubando a Tangle...")
-    proc = ssh(maquina, f"cd {pasta_remota()} && ./hornet_sem_fogbed.sh parar")
+    proc = ssh(maquina, f"cd {pasta_remota()} && ./subir_tangle.sh parar")
     print("    " + (proc.stdout.strip() or proc.stderr.strip() or "ok"))
 
 
@@ -334,7 +334,7 @@ def parar(maquina):
     print(f"==> Interrompendo o teste em {maquina}...")
     ssh(maquina, f'pid=$(cat {pasta_remota()}/controlador.pid 2>/dev/null) && kill -INT -- -"$pid" 2>/dev/null; sleep 5; '
                  f'kill -- -"$pid" 2>/dev/null; true')
-    # Containers do teste (mesmos nomes do exec_architecture_local_continuous.py)
+    # Containers do teste (mesmos nomes do executar_local_continuo.py)
     nomes = [f"gat{i}" for i in range(len(GATEWAYS))] + \
             [f"dev_{i}_{z}" for i in range(len(GATEWAYS)) for z in range(DEVICES_PER_GATEWAY)]
     ssh(maquina, "docker rm -f " + " ".join(nomes) + " >/dev/null 2>&1; true")

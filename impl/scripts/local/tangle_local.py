@@ -4,7 +4,7 @@ Sobe uma Tangle privada (IOTA 1.5 / Chrysalis, Hornet 1.2) local com o Fogbed:
 
 A Tangle Hornet API não é criada aqui: ela vem embutida em cada gateway.
 Depois de subir, use o IP do node0 impresso no final como HORNET_IP no
-exec_architecture_local_continuous.py.
+executar_local_continuo.py.
 """
 
 import os
