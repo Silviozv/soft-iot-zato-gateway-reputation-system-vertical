@@ -2,3 +2,4 @@ data/
 data_relatorio_final/
 __pycache__/
 resultados/
+*.bak
