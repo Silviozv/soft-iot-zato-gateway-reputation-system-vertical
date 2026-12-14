@@ -1,49 +1,77 @@
-# Experimento distribuído (laboratório LARSID)
+# Execução distribuída
 
-Roda o sistema em várias máquinas do laboratório, controlado do seu computador por SSH, sem `sudo` e sem mudar o código do sistema.
+Esta pasta executa o sistema em várias máquinas de um laboratório. Tudo é controlado do seu computador por SSH, sem `sudo` e sem mudar o código do Gateway.
 
-## Como funciona
+O passo a passo completo está no [README principal](../../../../README.md#executar-no-laboratório). Este arquivo resume os comandos e traz os detalhes de funcionamento dos scripts desta pasta.
 
-- **Rede:** as máquinas formam um Docker Swarm e compartilham a rede overlay `tcc-net` (`10.20.0.0/16`). Cada container tem um IP que todas as máquinas alcançam, então os gateways se comunicam como se estivessem na mesma máquina.
-- **Tangle:** 1 nó Hornet por máquina, todos ligados entre si, e o coordenador na primeira máquina. Os gateways de cada máquina usam o nó dela.
-- **Gateways e devices:** cada device roda na mesma máquina do seu gateway.
-- **Coleta:** feita pela rede overlay no fim de cada rodada. Os resultados ficam em `impl/scripts/resultados/distribuido/<NOME>/run_N/`, no mesmo formato da execução local (`resultados/local`), e o `meta.json` informa a máquina de cada gateway.
-- **Recursos:** durante a rodada, o `docker stats` dos containers do experimento é lido a cada 30 s e salvo em `recursos.csv` (CPU, memória, rede e disco por container, com o papel: gateway, device, tangle ou coordenador). `t_s` são os segundos desde o início da rodada; o `meta.json` traz os núcleos de cada máquina (`nucleos_cpu`), pois a CPU do Docker é relativa a um núcleo.
-- **Tempo na Tangle:** cada leitura e escrita na Tangle gera uma linha `LEDGER_TEMPO <leitura|escrita> <ms> ms <índice> <código HTTP>` no `gatX.log`.
+## Arquivos
 
-## Criar um cenário
-
-Copie `config_exemplo.py` (ex.: `cenario_c4.py`) e edite:
-
-| Item | O que define |
+| Arquivo | O que faz |
 |---|---|
-| `MAQUINAS` | Máquinas usadas. A primeira é a líder do Swarm e roda o coordenador. |
-| `GATEWAYS` | Um item por gateway: `maquina`, `tipo` (`honesto`, `malicioso`, `egoista`, `perturbador`), `honestidade` (%) e `devices` (uma taxa de honestidade em % por device). |
-| `RODADAS`, `MINUTOS` | Quantidade e duração das rodadas. |
-| `REP_CREDIBILITY_MODE`, `DEVICE_REPUTATION_WEIGHT` | Variáveis do sistema passadas aos gateways. |
-| `EXPLORATION_RATE` | No modo 0: % das requisições em que o provedor é sorteado entre os demais candidatos com reputação conjunta ≥ `TRUST_THRESHOLD`. No modo 1: % das escolhas feitas entre os novatos. Se faltar no arquivo, vale 0. |
-| `SELECTION_MODE` | Escolha do provedor. `0`: sempre o melhor do ranking (mais a exploração acima). `1`: probabilística, adaptação do EigenTrust: em `EXPLORATION_RATE` % das vezes sorteia entre os novatos (chance igual); nas demais, entre os confiáveis, com chance proporcional à reputação conjunta. Se faltar, vale 0. |
-| `TRUST_THRESHOLD` | Reputação conjunta mínima para ser elegível. No modo 1, quem não é novato e está abaixo dele é excluído. Padrão 0,5. |
-| `MIN_EVALUATORS` | Modo 1: número de avaliadores diferentes para o gateway deixar de ser novato. Precisa ser no máximo o número de gateways − 1. Padrão 5. |
-| `SELECTION_EXPONENT` | Modo 1: a chance de cada confiável é proporcional a conjunta^expoente. 1 = proporcional; valores maiores favorecem quem tem reputação mais alta. Padrão 1. |
-| `REP_PRIOR_WEIGHT` | Peso da reputação inicial 0,5 no cálculo da reputação do gateway, em número de avaliações: R = (soma das notas + peso × 0,5) / (avaliações + peso). Se faltar no arquivo, vale 5 (padrão do código). |
+| `rodar_relatorio.py` | Executa os três valores de β de um ou mais cenários, um depois do outro. Retoma as rodadas que faltam se for interrompido. |
+| `experimento_distribuido.py` | Executa um arquivo de configuração por vez. Tem as ações `iniciar`, `status`, `coletar` e `parar`. |
+| `relatorio_base.py` | Parâmetros comuns a todos os cenários `relatorio_*`, como máquinas, imagens, rodadas e regras do sorteio dos maliciosos. |
+| `relatorio_c<N>_peso<P>.py` | Cenários C1 a C8. O `P` é o peso do Device em %, com peso0 para β = 1, peso50 para β = 0.5 e peso100 para β = 0. |
+| `relatorio_lim<F>_peso0.py` | Mesma configuração do C2 com peso0, com F% de Gateways maliciosos. |
+| `relatorio_monop_peso50.py` | Mesma configuração do C4 com peso50, com a escolha sempre do melhor do ranking. |
+| `capacidade_d<N>.py` | Testes de capacidade, com N Gateways por máquina e cerca de 20 Gateways no total. |
+| `config_exemplo.py` | Modelo de configuração montada à mão, com cada Gateway definido um a um. |
 
 ## Comandos
 
-Rode de dentro desta pasta. Para execuções longas, use `tmux` no seu computador.
+Execute de dentro desta pasta. Para execuções longas, use o `tmux`.
 
 ```bash
-python3 experimento_distribuido.py iniciar --config cenario_c4.py --senha
-python3 experimento_distribuido.py status  --config cenario_c4.py --senha
-python3 experimento_distribuido.py coletar --config cenario_c4.py --senha   # coleta agora (gateways no ar)
-python3 experimento_distribuido.py parar   --config cenario_c4.py --senha   # remove tudo e desfaz o Swarm
+python3 ../verificar_maquinas.py --senha                 # confere se as máquinas estão livres
+
+python3 rodar_relatorio.py c4                            # β = 1, 0.5 e 0 do cenário 4
+python3 rodar_relatorio.py c4 --pesos 50                 # só β = 0.5
+python3 rodar_relatorio.py lim50 lim60 lim70 --pesos 0   # vários cenários em sequência
+
+python3 experimento_distribuido.py iniciar --config relatorio_c4_peso50.py --senha
+python3 experimento_distribuido.py status  --config relatorio_c4_peso50.py --senha
+python3 experimento_distribuido.py coletar --config relatorio_c4_peso50.py --senha
+python3 experimento_distribuido.py parar   --config relatorio_c4_peso50.py --senha
 ```
 
 - `iniciar --manter` deixa a Tangle e o Swarm no ar no fim.
-- Se o `iniciar` falhar ou for interrompido, o que já subiu continua nas máquinas: rode `coletar` (se os gateways estiverem no ar) e depois `parar`.
+- Se o `iniciar` falhar ou for interrompido, o que já subiu continua nas máquinas. Nesse caso, rode `coletar` se os Gateways estiverem no ar e depois `parar`.
+- O `rodar_relatorio.py` pede a senha uma vez. Se um valor de β falhar, ele chama o `parar` e segue para o próximo.
+
+## Como funciona
+
+1. O `iniciar` verifica as máquinas por SSH e baixa as imagens em todas.
+2. As máquinas formam um Docker Swarm e compartilham a rede overlay `tcc-net` (`10.20.0.0/16`). Cada container recebe um IP que todas as máquinas alcançam. Assim, os Gateways se comunicam como se estivessem na mesma máquina.
+3. Cada máquina roda um nó Hornet, e a primeira também roda o coordenador da Tangle. Os Gateways de cada máquina usam o nó dela, e cada Device fica na mesma máquina do seu Gateway.
+4. Em cada rodada, o script sobe os Gateways e Devices, espera o tempo definido em `MINUTOS`, coleta os resultados e remove os containers.
+5. No fim, derruba a Tangle e desfaz o Swarm.
+
+O script do seu computador conta o tempo e faz a coleta. Por isso ele precisa continuar em execução, e o `tmux` evita que uma queda de conexão o interrompa. Quedas curtas de SSH são toleradas, já que cada comando é repetido.
+
+## Resultados
+
+Cada configuração gera a pasta `impl/scripts/resultados/distribuido/<NOME>/`, com uma subpasta `run_N` por rodada. Os arquivos estão descritos no [README principal](../../../../README.md#onde-ficam-os-resultados). Alguns detalhes ficam só aqui.
+
+- O `recursos.csv` vem do `docker stats`, lido a cada 30 s. A coluna `t_s` conta os segundos desde o início da rodada, e cada linha traz o papel do container (gateway, device, tangle ou coordenador). A CPU do Docker é relativa a um núcleo. Assim, para comparar máquinas, use o número de núcleos salvo em `nucleos_cpu` no `meta.json`.
+- Cada leitura e escrita na Tangle gera no `gatN.log` uma linha no formato `LEDGER_TEMPO <leitura|escrita> <ms> ms <índice> <código HTTP>`.
+- Os relógios das máquinas não estão sincronizados. A diferença de cada uma fica em `diferenca_relogios_s`, no `meta.json`.
+
+## Criar uma configuração
+
+Para um cenário parecido com os existentes, copie um arquivo `relatorio_*` e siga o [README principal](../../../../README.md#criar-um-cenário-novo).
+
+Para montar à mão, copie o `config_exemplo.py` e edite os itens abaixo. Os parâmetros do sistema seguem a [tabela de variáveis](../../../../README.md#variáveis-de-ambiente) do README principal, sem o prefixo `Zato_`.
+
+| Item | O que define |
+|---|---|
+| `NOME` | Nome da pasta de resultados. |
+| `MAQUINAS` | Máquinas usadas. A primeira é a líder do Swarm e roda o coordenador. |
+| `GATEWAYS` | Um item por Gateway, com `maquina`, `tipo` (`honesto`, `malicioso`, `egoista` ou `perturbador`), `honestidade` em % e `devices`, uma lista com a taxa de honestidade em % de cada Device. |
+| `RODADAS`, `MINUTOS` | Quantidade e duração das rodadas. |
+| `IMG_GATEWAY`, `IMG_DEVICE` | Imagens usadas. Precisam estar publicadas no Docker Hub, já que cada máquina baixa a sua cópia. |
 
 ## Cuidados
 
-- As máquinas são compartilhadas: rode antes `../verificar_maquinas.py --senha` e confira se estão livres.
-- O `parar` só remove containers com o rótulo `tcc.distribuido=1`, ou seja, os criados por este script.
-- Os relógios das máquinas não estão sincronizados. A diferença de cada uma é gravada no `meta.json` (`diferenca_relogios_s`); analise os tempos de forma relativa.
+- As máquinas são compartilhadas. Antes de começar, rode o `verificar_maquinas.py` e confira se estão livres.
+- O `parar` remove só os containers com o rótulo `tcc.distribuido=1`, que são os criados por estes scripts.
+- Não renomeie os arquivos `relatorio_*` e `capacidade_*`. O nome do arquivo define a pasta dos resultados, e os scripts de análise procuram as pastas pelo padrão `relatorio_<cenário>_peso<P>`.
