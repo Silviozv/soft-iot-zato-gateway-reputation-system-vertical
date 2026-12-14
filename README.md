@@ -423,7 +423,7 @@ O status final de uma requisição pode ser `FINISHED` (dado válido), `FINISHED
 | Variável | O que define | Padrão |
 |---|---|---|
 | `Zato_NODE_TYPE` | Tipo do Gateway. 1 honesto, 2 malicioso, 3 egoísta e 4 perturbador. | 1 |
-| `Zato_HONESTY_RATE` | Porcentagem das ações em que o nó age de forma honesta. | 100 |
+| `Zato_HONESTY_RATE` | Porcentagem das ações em que o nó age de forma honesta. | 50 |
 | `Zato_DEVICE_REPUTATION_WEIGHT` | Peso do Device na reputação conjunta, em %. Corresponde a (1 − β) · 100. | 50 |
 | `Zato_SELECTION_MODE` | Escolha do fornecedor. 0 escolhe o melhor do ranking e 1 sorteia por roleta. | 0 |
 | `Zato_TRUST_THRESHOLD` | Reputação conjunta mínima para participar da escolha. | 0.5 |
