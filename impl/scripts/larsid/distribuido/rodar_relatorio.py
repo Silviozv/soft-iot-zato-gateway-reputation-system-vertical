@@ -3,6 +3,7 @@ Roda em sequência os três pesos (0, 50 e 100%) de um cenário do relatório.
 
   python3 rodar_relatorio.py c1            # relatorio_c1_peso0, peso50 e peso100
   python3 rodar_relatorio.py c1 --pesos 50 # só um peso
+  python3 rodar_relatorio.py lim50 lim60 lim70 --pesos 0   # vários cenários em sequência
 
 - Pede a senha do SSH uma vez e a repassa para as três execuções.
 - Retoma de onde parou: conta as rodadas já completas de cada peso (run_* com status
@@ -76,11 +77,12 @@ def executar(acao, arquivo, env, saida=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cenario", help="c1, c2, c3 ou c4")
+    ap.add_argument("cenarios", nargs="+", help="c1, c2, c3, c4, lim50, ... (um ou mais, em sequência)")
     ap.add_argument("--pesos", nargs="+", type=int, default=[0, 50, 100])
     args = ap.parse_args()
 
-    arquivos = [os.path.join(DIR_AQUI, f"relatorio_{args.cenario}_peso{p}.py") for p in args.pesos]
+    arquivos = [os.path.join(DIR_AQUI, f"relatorio_{c}_peso{p}.py")
+                for c in args.cenarios for p in args.pesos]
     faltando = [a for a in arquivos if not os.path.exists(a)]
     if faltando:
         sys.exit("Arquivos de cenário não encontrados:\n  " + "\n  ".join(faltando))
@@ -91,7 +93,7 @@ def main():
         feitas = rodadas_completas(nome)
         plano.append((arquivo, nome, max(previstas - feitas, 0), feitas, previstas))
 
-    log(f"Cenário {args.cenario.upper()}:")
+    log(f"Cenário(s) {', '.join(c.upper() for c in args.cenarios)}:")
     for _, nome, faltam, feitas, previstas in plano:
         print(f"    {nome}: {feitas}/{previstas} rodadas completas, faltam {faltam}")
     total = sum(p[2] for p in plano)
